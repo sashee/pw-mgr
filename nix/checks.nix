@@ -1,4 +1,4 @@
-# The checks (the backend's Rust suite and lint are e2ee-store's):
+# pw-mgr's checks; the flake adds e2ee-store's beside them (as e2ee-store-*: the backend's Rust suite among them):
 #
 # - web-unit: the frontend's Node unit tests, including the KeePass import against pykeepass's sample
 #   databases (read from the store), against the web package, so with the SDK it ships.
@@ -6,18 +6,16 @@
 #   behind socat (as the iroh shim reaches it) serves the web package; Chromium with a PRF-capable virtual
 #   authenticator. Sandboxed builds, not VMs: none of them needs the network, and Chromium resolves *.localhost
 #   to loopback by itself.
-# - vm: the NixOS module in a VM (./tests/lib.nix), on `machineModules`.
-# - e2ee-store-sdk-unit, e2ee-store-browser, e2ee-store-vm-s3: e2ee-store's own, the ones it has an app rerun with
-#   the app's nixpkgs (its nix/tests/default.nix), the VM test on `machineModules` as well.
-#
-# `machineModules` are the machine the VM tests boot: a minimal one here, the host's real configuration when a host
-# repository runs these (./tests/default.nix).
+# - vm: the NixOS module (`module`) in a VM: e2ee-store's instance test (the service, the socket's access control,
+#   the admin wrapper and the sandbox) on the `pw-mgr` instance, plus that the password manager is what it serves.
+#   A minimal machine, like e2ee-store's own VM tests: they verify the program, not a host.
 {
   pkgs,
   backend,
   sdk,
   web,
-  machineModules,
+  instanceTest,
+  module,
 }:
 let
   inherit (pkgs) lib;
@@ -87,8 +85,16 @@ in
   e2e-import-kdbx = browserTest "e2e-import-kdbx" "test_import_kdbx.py";
   e2e-explorer = browserTest "e2e-explorer" "test_explorer.py";
 
-  vm = import ./tests/lib.nix { inherit pkgs machineModules; };
+  vm = instanceTest {
+    inherit pkgs;
+    instance = "pw-mgr";
+    machineModules = [
+      module
+      { services.pw-mgr.enable = true; }
+    ];
+    extraTestScript = ''
+      with subtest("the password manager is served"):
+          assert "<title>Passwords</title>" in get("/", CLIENT)
+    '';
+  };
 }
-// lib.mapAttrs' (name: check: lib.nameValuePair "e2ee-store-${name}" check) (
-  import (import ./e2ee-store.nix + "/nix/tests") { inherit pkgs backend machineModules; }
-)
